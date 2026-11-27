@@ -1,19 +1,14 @@
 from fastapi import FastAPI
-from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy import select
 import aio_pika
 import json
 import asyncio
 
+from config import settings
+from database import AsyncSessionLocal, engine
+
 app = FastAPI(title="Payment Service API")
-
-DATABASE_URL = "postgresql+asyncpg://payment_user:payment_pass@127.0.0.1:5434/payment_db"
-RABBITMQ_URL = "amqp://guest:guest@127.0.0.1/"
-
-engine = create_async_engine(DATABASE_URL, echo=False)
-AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 class Base(DeclarativeBase):
     pass
@@ -35,7 +30,7 @@ async def publish_event(event_name: str, payload: dict):
         "PaymentProcessed": "inventory_events",
         "PaymentRefunded": "order_status_events",
     }[event_name]
-    connection = await aio_pika.connect_robust(RABBITMQ_URL)
+    connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     async with connection:
         channel = await connection.channel()
         await channel.declare_queue(queue_name, durable=True)
@@ -73,7 +68,7 @@ async def refund_payment(order_id: int):
             await publish_event("PaymentRefunded", {"order_id": order_id})
 
 async def consume_messages():
-    connection = await aio_pika.connect_robust(RABBITMQ_URL)
+    connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     channel = await connection.channel()
     queue = await channel.declare_queue("payment_events", durable=True)
 
