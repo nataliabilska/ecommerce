@@ -26,9 +26,7 @@
     </div>
 
     <script>
-        const LAPTOP_IP = "192.168.1.11"; 
-
-        const ORDER_SERVICE_URL = `http://${LAPTOP_IP}:8000`;
+        const ORDER_SERVICE_URL = `http://${window.location.hostname}:8000`;
         const STATUS_LABELS = {
             PENDING: "W trakcie przetwarzania...",
             COMPLETED: "Zamówienie zrealizowane — towar zarezerwowany.",
