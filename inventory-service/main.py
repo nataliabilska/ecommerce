@@ -1,18 +1,14 @@
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy import select
 import aio_pika
 import json
 import asyncio
 
+from config import settings
+from database import AsyncSessionLocal, engine
+
 app = FastAPI(title="Inventory Service API")
-
-DATABASE_URL = "postgresql+asyncpg://inventory_user:inventory_pass@127.0.0.1:5435/inventory_db"
-RABBITMQ_URL = "amqp://guest:guest@127.0.0.1/"
-
-engine = create_async_engine(DATABASE_URL, echo=False)
-AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 class Base(DeclarativeBase):
     pass
@@ -41,7 +37,7 @@ async def publish_event(event_name: str, payload: dict):
         "InventoryReserved": "order_status_events",
         "InventoryFailed": "payment_events",
     }[event_name]
-    connection = await aio_pika.connect_robust(RABBITMQ_URL)
+    connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     async with connection:
         channel = await connection.channel()
         await channel.declare_queue(queue_name, durable=True)
@@ -71,7 +67,7 @@ async def process_inventory(data: dict):
             await publish_event("InventoryFailed", {"order_id": order_id})
 
 async def consume_messages():
-    connection = await aio_pika.connect_robust(RABBITMQ_URL)
+    connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     channel = await connection.channel()
     queue = await channel.declare_queue("inventory_events", durable=True)
 
