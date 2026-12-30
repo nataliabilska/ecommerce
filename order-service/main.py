@@ -55,6 +55,7 @@ app.add_middleware(
 async def publish_event(event_name: str, payload: dict):
     queue_name = {
         "OrderCreated": "payment_events",
+        "PaymentProcessed": "inventory_events",
     }[event_name]
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     async with connection:
@@ -113,7 +114,13 @@ async def consume_messages():
                     data = json.loads(message.body)
                     event_name = data.get("event_name")
 
-                    if event_name == "InventoryReserved":
+                    if event_name == "PaymentProcessed":
+                        await publish_event("PaymentProcessed", {
+                            "order_id": data["order_id"],
+                            "product_id": data["product_id"],
+                            "quantity": data["quantity"],
+                        })
+                    elif event_name == "InventoryReserved":
                         await update_order_status(data["order_id"], "COMPLETED")
                     elif event_name == "PaymentRefunded":
                         await update_order_status(data["order_id"], "CANCELED")

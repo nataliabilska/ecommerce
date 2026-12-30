@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import FastAPI
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy import select
@@ -8,8 +10,6 @@ import asyncio
 from config import settings
 from database import AsyncSessionLocal, engine
 
-app = FastAPI(title="Payment Service API")
-
 class Base(DeclarativeBase):
     pass
 
@@ -17,17 +17,26 @@ class PaymentDB(Base):
     __tablename__ = "payments"
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     order_id: Mapped[int]
-    status: Mapped[str] = mapped_column(default="PROCESSED") 
+    status: Mapped[str] = mapped_column(default="PROCESSED")
 
-@app.on_event("startup")
-async def startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    asyncio.create_task(consume_messages())
+    consumer = asyncio.create_task(consume_messages())
+    try:
+        yield
+    finally:
+        consumer.cancel()
+        with suppress(asyncio.CancelledError):
+            await consumer
+        await engine.dispose()
+
+app = FastAPI(title="Payment Service API", lifespan=lifespan)
 
 async def publish_event(event_name: str, payload: dict):
     queue_name = {
-        "PaymentProcessed": "inventory_events",
+        "PaymentProcessed": "order_status_events",
         "PaymentRefunded": "order_status_events",
     }[event_name]
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
@@ -69,17 +78,18 @@ async def refund_payment(order_id: int):
 
 async def consume_messages():
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
-    channel = await connection.channel()
-    queue = await channel.declare_queue("payment_events", durable=True)
+    async with connection:
+        channel = await connection.channel()
+        queue = await channel.declare_queue("payment_events", durable=True)
 
-    async with queue.iterator() as queue_iter:
-        async for message in queue_iter:
-            async with message.process():
-                data = json.loads(message.body)
-                event_name = data.get("event_name")
-                
-                if event_name == "OrderCreated":
-                    await process_payment(data)
-                elif event_name == "InventoryFailed":
-                    print(f"Odmowa z magazynu dla zamówienia {data['order_id']}!")
-                    await refund_payment(data["order_id"])
+        async with queue.iterator() as queue_iter:
+            async for message in queue_iter:
+                async with message.process():
+                    data = json.loads(message.body)
+                    event_name = data.get("event_name")
+
+                    if event_name == "OrderCreated":
+                        await process_payment(data)
+                    elif event_name == "InventoryFailed":
+                        print(f"Odmowa z magazynu dla zamówienia {data['order_id']}!")
+                        await refund_payment(data["order_id"])
