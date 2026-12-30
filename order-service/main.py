@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy import select
@@ -25,9 +25,9 @@ class OrderDB(Base):
     status: Mapped[str] = mapped_column(default="PENDING")
 
 class OrderRequest(BaseModel):
-    product_id: int
-    quantity: int
-    user_id: int
+    product_id: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=10)
+    user_id: int = Field(gt=0)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
