@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -10,16 +12,6 @@ import asyncio
 
 from config import settings
 from database import AsyncSessionLocal, engine, get_db
-
-app = FastAPI(title="Order Service API")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 class Base(DeclarativeBase):
     pass
@@ -37,11 +29,28 @@ class OrderRequest(BaseModel):
     quantity: int
     user_id: int
 
-@app.on_event("startup")
-async def startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    asyncio.create_task(consume_messages())
+    consumer = asyncio.create_task(consume_messages())
+    try:
+        yield
+    finally:
+        consumer.cancel()
+        with suppress(asyncio.CancelledError):
+            await consumer
+        await engine.dispose()
+
+app = FastAPI(title="Order Service API", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 @app.post("/orders")
 async def create_order(order: OrderRequest, session: AsyncSession = Depends(get_db)):
@@ -86,16 +95,17 @@ async def update_order_status(order_id: int, new_status: str):
 
 async def consume_messages():
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
-    channel = await connection.channel()
-    queue = await channel.declare_queue("order_status_events", durable=True)
+    async with connection:
+        channel = await connection.channel()
+        queue = await channel.declare_queue("order_status_events", durable=True)
 
-    async with queue.iterator() as queue_iter:
-        async for message in queue_iter:
-            async with message.process():
-                data = json.loads(message.body)
-                event_name = data.get("event_name")
-                
-                if event_name == "InventoryReserved":
-                    await update_order_status(data["order_id"], "COMPLETED")
-                elif event_name == "PaymentRefunded":
-                    await update_order_status(data["order_id"], "CANCELED")
+        async with queue.iterator() as queue_iter:
+            async for message in queue_iter:
+                async with message.process():
+                    data = json.loads(message.body)
+                    event_name = data.get("event_name")
+
+                    if event_name == "InventoryReserved":
+                        await update_order_status(data["order_id"], "COMPLETED")
+                    elif event_name == "PaymentRefunded":
+                        await update_order_status(data["order_id"], "CANCELED")
