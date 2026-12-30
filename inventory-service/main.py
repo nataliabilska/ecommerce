@@ -35,7 +35,7 @@ async def startup():
 async def publish_event(event_name: str, payload: dict):
     queue_name = {
         "InventoryReserved": "order_status_events",
-        "InventoryFailed": "payment_events",
+        "InventoryFailed": "order_status_events",
     }[event_name]
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     async with connection:

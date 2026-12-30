@@ -56,6 +56,7 @@ async def publish_event(event_name: str, payload: dict):
     queue_name = {
         "OrderCreated": "payment_events",
         "PaymentProcessed": "inventory_events",
+        "InventoryFailed": "payment_events",
     }[event_name]
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     async with connection:
@@ -122,5 +123,7 @@ async def consume_messages():
                         })
                     elif event_name == "InventoryReserved":
                         await update_order_status(data["order_id"], "COMPLETED")
+                    elif event_name == "InventoryFailed":
+                        await publish_event("InventoryFailed", {"order_id": data["order_id"]})
                     elif event_name == "PaymentRefunded":
                         await update_order_status(data["order_id"], "CANCELED")
