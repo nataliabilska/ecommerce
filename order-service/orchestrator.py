@@ -6,7 +6,7 @@ async def handle_reply(data: dict, publish_event, update_order_status):
     order_id = data.get("order_id")
 
     if event_name == "PaymentProcessed":
-        await publish_event("PaymentProcessed", {
+        await publish_event("ReserveStock", {
             "order_id": order_id,
             "product_id": data["product_id"],
             "quantity": data["quantity"],
@@ -14,6 +14,6 @@ async def handle_reply(data: dict, publish_event, update_order_status):
     elif event_name == "InventoryReserved":
         await update_order_status(order_id, "COMPLETED")
     elif event_name == "InventoryFailed":
-        await publish_event("InventoryFailed", {"order_id": order_id})
+        await publish_event("RefundPayment", {"order_id": order_id})
     elif event_name == "PaymentRefunded":
         await update_order_status(order_id, "CANCELED")

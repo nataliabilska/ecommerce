@@ -75,5 +75,5 @@ async def consume_messages():
         async for message in queue_iter:
             async with message.process():
                 data = json.loads(message.body)
-                if data.get("event_name") == "PaymentProcessed":
+                if data.get("event_name") == "ReserveStock":
                     await process_inventory(data)

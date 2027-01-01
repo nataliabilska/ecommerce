@@ -55,9 +55,9 @@ app.add_middleware(
 
 async def publish_event(event_name: str, payload: dict):
     queue_name = {
-        "OrderCreated": "payment_events",
-        "PaymentProcessed": "inventory_events",
-        "InventoryFailed": "payment_events",
+        "ProcessPayment": "payment_events",
+        "ReserveStock": "inventory_events",
+        "RefundPayment": "payment_events",
     }[event_name]
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
     async with connection:
@@ -76,7 +76,7 @@ async def create_order(order: OrderRequest, session: AsyncSession = Depends(get_
     await session.commit()
     await session.refresh(new_order)
 
-    await publish_event("OrderCreated", {
+    await publish_event("ProcessPayment", {
         "order_id": new_order.id,
         "status": new_order.status,
         "product_id": new_order.product_id,

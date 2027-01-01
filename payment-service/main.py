@@ -88,8 +88,8 @@ async def consume_messages():
                     data = json.loads(message.body)
                     event_name = data.get("event_name")
 
-                    if event_name == "OrderCreated":
-                        await process_payment(data)
-                    elif event_name == "InventoryFailed":
-                        print(f"Odmowa z magazynu dla zamówienia {data['order_id']}!")
-                        await refund_payment(data["order_id"])
+                if event_name == "ProcessPayment":
+                    await process_payment(data)
+                elif event_name == "RefundPayment":
+                    print(f"Odmowa z magazynu dla zamówienia {data['order_id']}!")
+                    await refund_payment(data["order_id"])
