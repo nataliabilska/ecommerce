@@ -16,7 +16,7 @@ class Base(DeclarativeBase):
 class PaymentDB(Base):
     __tablename__ = "payments"
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
-    order_id: Mapped[int]
+    order_id: Mapped[int] = mapped_column(unique=True)
     status: Mapped[str] = mapped_column(default="PROCESSED")
 
 @asynccontextmanager
@@ -50,31 +50,42 @@ async def publish_event(event_name: str, payload: dict):
         )
 
 async def process_payment(order_data: dict):
+    order_id = order_data["order_id"]
+
     async with AsyncSessionLocal() as session:
-        new_payment = PaymentDB(order_id=order_data["order_id"], status="PROCESSED")
-        session.add(new_payment)
-        await session.commit()
-        print(
-            f"Płatność za zamówienie {order_data['order_id']} wstępnie przetworzona; "
-            "oczekiwanie na rezerwację towaru."
-        )
-        
-        await publish_event("PaymentProcessed", {
-            "order_id": order_data["order_id"],
-            "product_id": order_data["product_id"],
-            "quantity": order_data["quantity"]
-        })
+        result = await session.execute(select(PaymentDB).where(PaymentDB.order_id == order_id))
+        payment = result.scalar_one_or_none()
+
+        if payment is None:
+            session.add(PaymentDB(order_id=order_id, status="PROCESSED"))
+            await session.commit()
+            print(f"Płatność za zamówienie {order_id} przetworzona.", flush=True)
+        else:
+            print(f"Płatność za zamówienie {order_id} już istnieje, nie pobieram ponownie.", flush=True)
+            if payment.status == "REFUNDED":
+                return
+
+    await publish_event("PaymentProcessed", {
+        "order_id": order_id,
+        "product_id": order_data["product_id"],
+        "quantity": order_data["quantity"],
+    })
 
 async def refund_payment(order_id: int):
     async with AsyncSessionLocal() as session:
         result = await session.execute(select(PaymentDB).where(PaymentDB.order_id == order_id))
         payment = result.scalar_one_or_none()
-        if payment:
+        if payment is None:
+            return
+
+        if payment.status != "REFUNDED":
             payment.status = "REFUNDED"
             await session.commit()
-            print(f"KOMPENSACJA: Zwrócono środki dla zamówienia {order_id}.")
-            
-            await publish_event("PaymentRefunded", {"order_id": order_id})
+            print(f"KOMPENSACJA: Zwrócono środki dla zamówienia {order_id}.", flush=True)
+        else:
+            print(f"Zwrot dla zamówienia {order_id} był już wykonany.", flush=True)
+
+    await publish_event("PaymentRefunded", {"order_id": order_id})
 
 async def consume_messages():
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
