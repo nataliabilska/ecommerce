@@ -19,6 +19,11 @@ class ProductDB(Base):
     name: Mapped[str]
     stock: Mapped[int]
 
+class ReservationDB(Base):
+    __tablename__ = "reservations"
+    order_id: Mapped[int] = mapped_column(primary_key=True)
+    reserved: Mapped[bool]
+
 @app.on_event("startup")
 async def startup():
     async with engine.begin() as conn:
@@ -53,18 +58,24 @@ async def process_inventory(data: dict):
     quantity = data["quantity"]
 
     async with AsyncSessionLocal() as session:
-        result = await session.execute(select(ProductDB).where(ProductDB.id == product_id))
-        product = result.scalar_one_or_none()
+        previous = await session.get(ReservationDB, order_id)
 
-        if product and product.stock >= quantity:
-            product.stock -= quantity
-            await session.commit()
-            print(f"Zarezerwowano {quantity} szt. produktu {product_id} dla zamówienia {order_id}. Pozostało: {product.stock}")
-            
-            await publish_event("InventoryReserved", {"order_id": order_id})
+        if previous:
+            reserved = previous.reserved
+            print(f"Zamówienie {order_id} było już obsłużone, nie zmieniam stanu.", flush=True)
         else:
-            print(f"Brak wystarczającej ilości produktu {product_id} dla zamówienia {order_id}!")
-            await publish_event("InventoryFailed", {"order_id": order_id})
+            result = await session.execute(
+                select(ProductDB).where(ProductDB.id == product_id).with_for_update()
+            )
+            product = result.scalar_one_or_none()
+            reserved = bool(product and product.stock >= quantity)
+            if reserved:
+                product.stock -= quantity
+            session.add(ReservationDB(order_id=order_id, reserved=reserved))
+            await session.commit()
+
+    event_name = "InventoryReserved" if reserved else "InventoryFailed"
+    await publish_event(event_name, {"order_id": order_id})
 
 async def consume_messages():
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
