@@ -4,7 +4,7 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir fastapi uvicorn aio-pika asyncpg "sqlalchemy[asyncio]" pydantic-settings greenlet
 
-COPY main.py config.py database.py .env* ./
+COPY main.py config.py database.py orchestrator.py .env* ./
 
 EXPOSE 8000
 

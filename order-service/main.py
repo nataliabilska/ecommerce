@@ -12,6 +12,7 @@ import asyncio
 
 from config import settings
 from database import AsyncSessionLocal, engine, get_db
+from orchestrator import handle_reply
 
 class Base(DeclarativeBase):
     pass
@@ -113,17 +114,4 @@ async def consume_messages():
             async for message in queue_iter:
                 async with message.process():
                     data = json.loads(message.body)
-                    event_name = data.get("event_name")
-
-                    if event_name == "PaymentProcessed":
-                        await publish_event("PaymentProcessed", {
-                            "order_id": data["order_id"],
-                            "product_id": data["product_id"],
-                            "quantity": data["quantity"],
-                        })
-                    elif event_name == "InventoryReserved":
-                        await update_order_status(data["order_id"], "COMPLETED")
-                    elif event_name == "InventoryFailed":
-                        await publish_event("InventoryFailed", {"order_id": data["order_id"]})
-                    elif event_name == "PaymentRefunded":
-                        await update_order_status(data["order_id"], "CANCELED")
+                    await handle_reply(data, publish_event, update_order_status)
