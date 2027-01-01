@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy import select
+from sqlalchemy import select, update
 import aio_pika
 import json
 import asyncio
@@ -24,6 +24,7 @@ class OrderDB(Base):
     quantity: Mapped[int]
     user_id: Mapped[int]
     status: Mapped[str] = mapped_column(default="PENDING")
+    saga_step: Mapped[str] = mapped_column(default="STARTED")
 
 class OrderRequest(BaseModel):
     product_id: int = Field(gt=0)
@@ -53,7 +54,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+async def set_saga_step(order_id: int, step: str):
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            update(OrderDB).where(OrderDB.id == order_id).values(saga_step=step)
+        )
+        await session.commit()
+
 async def publish_event(event_name: str, payload: dict):
+    await set_saga_step(payload["order_id"], event_name)
     queue_name = {
         "ProcessPayment": "payment_events",
         "ReserveStock": "inventory_events",
@@ -93,7 +102,7 @@ async def get_order_status(order_id: int, session: AsyncSession = Depends(get_db
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    return {"order_id": order.id, "status": order.status}
+    return {"order_id": order.id, "status": order.status, "saga_step": order.saga_step}
 
 async def update_order_status(order_id: int, new_status: str):
     async with AsyncSessionLocal() as session:
@@ -101,6 +110,7 @@ async def update_order_status(order_id: int, new_status: str):
         order = result.scalar_one_or_none()
         if order:
             order.status = new_status
+            order.saga_step = "FINISHED"
             await session.commit()
             print(f"Zamówienie {order_id} zmieniło status na: {new_status}")
 
